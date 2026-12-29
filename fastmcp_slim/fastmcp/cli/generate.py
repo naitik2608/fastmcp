@@ -544,6 +544,16 @@ def generate_cli_script(
         # ---------------------------------------------------------------------------
 
 
+        def _configure_output_streams() -> None:
+            \"\"\"Use UTF-8 for redirected output on Windows, not the ANSI code page.\"\"\"
+            if sys.platform != "win32":
+                return
+            for stream in (sys.stdout, sys.stderr):
+                encoding = getattr(stream, "encoding", None) or ""
+                if hasattr(stream, "reconfigure") and not encoding.lower().startswith("utf"):
+                    stream.reconfigure(encoding="utf-8", errors="replace")
+
+
         def _type_label(schema):
             if isinstance(schema, bool):
                 return "any"
@@ -764,6 +774,7 @@ def generate_cli_script(
     # --- Entry point ---
     lines.append("")
     lines.append('if __name__ == "__main__":')
+    lines.append("    _configure_output_streams()")
     lines.append("    app()")
     lines.append("")
 

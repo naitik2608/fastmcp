@@ -5,9 +5,12 @@ import os
 import subprocess
 import sys
 
+import mcp_types
 import pytest
 
+from fastmcp import FastMCP
 from fastmcp.cli.cli import _configure_output_streams, app
+from fastmcp.cli.generate import generate_cli_script
 
 
 @pytest.mark.parametrize("errors", ["strict", "surrogateescape"])
@@ -114,3 +117,59 @@ def test_cli_survives_redirected_cp1252_output(pythonioencoding):
     output = result.stdout.decode("utf-8")
     assert "\u2713" in output
     assert "Version information copied to clipboard" in output
+
+
+def run_generated_cli(
+    monkeypatch: pytest.MonkeyPatch, server: FastMCP, *argv: str
+) -> str:
+    """Run a generated script as `python cli.py ...` with cp1252 output streams."""
+    script = generate_cli_script(
+        server_name="demo",
+        server_spec="server.py",
+        transport_code="SERVER",
+        extra_imports=set(),
+        tools=[
+            mcp_types.Tool(
+                name="greet",
+                description="\u6328\u62f6",
+                input_schema={"type": "object", "properties": {}},
+            )
+        ],
+    )
+    stdout_buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(stdout_buffer, encoding="cp1252")
+    stderr = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    monkeypatch.setattr(sys, "argv", ["cli.py", *argv])
+
+    with pytest.raises(SystemExit) as exit_info:
+        exec(script, {"__name__": "__main__", "SERVER": server})
+
+    stdout.flush()
+    assert exit_info.value.code == 0
+    return stdout_buffer.getvalue().decode("utf-8")
+
+
+def test_generated_cli_help_survives_redirected_cp1252_output(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    output = run_generated_cli(monkeypatch, FastMCP("demo"), "call-tool", "--help")
+
+    assert "\u6328\u62f6" in output
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Redirected Windows stdio defaults to the ANSI code page",
+)
+def test_generated_cli_tool_result_survives_redirected_cp1252_output(monkeypatch):
+    server = FastMCP("demo")
+
+    @server.tool
+    def greet() -> str:
+        return "\u3053\u3093\u306b\u3061\u306f \U0001f389"
+
+    output = run_generated_cli(monkeypatch, server, "call-tool", "greet")
+
+    assert "\u3053\u3093\u306b\u3061\u306f \U0001f389" in output
